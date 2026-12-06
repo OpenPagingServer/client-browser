@@ -17,7 +17,7 @@ function formatDate(value) {
 }
 
 (async () => {
-  const data = await chrome.runtime.sendMessage({ type: "GET_EMERGENCY", id });
+  const data = await extensionApi.runtime.sendMessage({ type: "GET_EMERGENCY", id });
   if (!data) return;
   const color = String(data.color || "#B71C1C");
   document.body.style.background = color;
@@ -42,7 +42,7 @@ function formatDate(value) {
     setTimeout(() => { closeButton.disabled = false; closeButton.classList.add("ready"); }, 30000);
     closeButton.addEventListener("click", async () => {
       if (closeButton.disabled || !confirm("Are you sure you would like to close?")) return;
-      await chrome.runtime.sendMessage({ type: "CLOSE_EMERGENCY", id });
+      await extensionApi.runtime.sendMessage({ type: "CLOSE_EMERGENCY", id });
     });
   }
 })();

@@ -2,7 +2,7 @@ const DEBUG_LOG_LIMIT = 1000;
 let debugWrites = Promise.resolve();
 let debugPolicy = readDebugPreferences().then(settings => settings.enabled).catch(() => false);
 
-chrome.storage.onChanged.addListener((changes, area) => {
+extensionApi.storage.onChanged.addListener((changes, area) => {
   const debugChanged = (area === "managed" || area === "local") && changes.debug;
   const cachedPolicyChanged = area === "session" &&
     changes.lastManagedSettings?.oldValue?.debug !== changes.lastManagedSettings?.newValue?.debug;
@@ -14,7 +14,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (current !== debugPolicy) return;
     if (enabled && !wasEnabled) debugEvent("Debug logging enabled");
     if (!enabled) {
-      debugWrites = debugWrites.catch(() => {}).then(() => chrome.storage.session.remove(["debugLog", "debugDropped", "debugServerRedacted"]));
+      debugWrites = debugWrites.catch(() => {}).then(() => extensionApi.storage.session.remove(["debugLog", "debugDropped", "debugServerRedacted"]));
     }
   });
 });
@@ -35,7 +35,7 @@ function debugEvent(event, details = {}) {
   const time = new Date().toISOString();
   debugWrites = debugWrites.catch(() => {}).then(async () => {
     if (!await debugPolicy) return;
-    const { debugLog = [], debugDropped = 0, debugServerRedacted = false } = await chrome.storage.session.get(["debugLog", "debugDropped", "debugServerRedacted"]);
+    const { debugLog = [], debugDropped = 0, debugServerRedacted = false } = await extensionApi.storage.session.get(["debugLog", "debugDropped", "debugServerRedacted"]);
     const hosts = await readDebugServerRedaction();
     const text = redactDebugServer(debugRedact(details), hosts);
     if (hosts && !debugServerRedacted) {
@@ -44,7 +44,7 @@ function debugEvent(event, details = {}) {
     debugLog.push(`${time} ${event} ${text.length > 2400 ? text.slice(0, 2400) + "… [truncated]" : text}`);
     const dropped = Math.max(0, debugLog.length - DEBUG_LOG_LIMIT);
     if (dropped) debugLog.splice(0, dropped);
-    await chrome.storage.session.set({ debugLog, debugDropped: debugDropped + dropped, debugServerRedacted: Boolean(hosts) });
+    await extensionApi.storage.session.set({ debugLog, debugDropped: debugDropped + dropped, debugServerRedacted: Boolean(hosts) });
   }).catch(() => {});
 }
 

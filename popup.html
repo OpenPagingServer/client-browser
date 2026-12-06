@@ -36,7 +36,7 @@
     </div>
     <section id="settings-view" tabindex="-1" hidden>
       <h2>Settings</h2>
-      <label id="chromeos-setting" class="switch-row" for="chromeos-only">
+      <label id="chromeos-setting" class="switch-row" for="chromeos-only" hidden>
         <span class="setting-name">ChromeOS only
         </span>
         <svg id="chromeos-managed" class="managed-icon" role="img" aria-label="Managed by your administrator" hidden><title>Managed by your administrator</title><use href="#managed-building"/></svg>
@@ -74,5 +74,6 @@
       <a id="debug-link" href="debug.html" target="_blank" rel="noopener" hidden>Debug</a>
     </section>
   </main>
+  <script src="extension_api.js"></script>
   <script src="popup.js"></script>
 </body></html>

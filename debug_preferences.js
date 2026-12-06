@@ -1,8 +1,8 @@
 async function readDebugPreferences() {
   const [local, cached, policy] = await Promise.all([
-    chrome.storage.local.get("debug"),
-    chrome.storage.session.get("lastManagedSettings"),
-    chrome.storage.managed.get("debug").catch(() => ({}))
+    extensionApi.storage.local.get("debug"),
+    extensionApi.storage.session.get("lastManagedSettings"),
+    extensionApi.storage.managed.get("debug").catch(() => ({}))
   ]);
   const raw = policy.debug ?? cached.lastManagedSettings?.debug;
   const value = raw && typeof raw === "object" ? raw.Value : raw;
@@ -12,9 +12,9 @@ async function readDebugPreferences() {
 
 async function readDebugServerRedaction() {
   const [local, session, managed] = await Promise.all([
-    chrome.storage.local.get(["origin", "serverInput"]),
-    chrome.storage.session.get("lastManagedSettings"),
-    chrome.storage.managed.get(["hideServerAddress", "serverAddress"]).catch(() => ({}))
+    extensionApi.storage.local.get(["origin", "serverInput"]),
+    extensionApi.storage.session.get("lastManagedSettings"),
+    extensionApi.storage.managed.get(["hideServerAddress", "serverAddress"]).catch(() => ({}))
   ]);
   const policy = { ...session.lastManagedSettings, ...managed };
   const hidden = policy.hideServerAddress?.Value ?? policy.hideServerAddress;

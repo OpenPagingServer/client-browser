@@ -3,28 +3,37 @@
   "name": "Open Paging Server",
   "version": "0.7.0",
   "description": "Receive pages and emergency messages from your organization.",
-  "minimum_chrome_version": "116",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "receiver@openpagingserver.org",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "authenticationInfo",
+          "personallyIdentifyingInfo"
+        ]
+      }
+    }
+  },
   "permissions": [
     "alarms",
-    "enterprise.platformKeys",
-    "identity",
-    "identity.email",
     "notifications",
-    "offscreen",
     "scripting",
     "storage",
-    "tabs",
-    "windows"
+    "tabs"
   ],
   "host_permissions": [
     "http://*/*",
     "https://*/*"
   ],
   "background": {
-    "service_worker": "service_worker.js"
-  },
-  "storage": {
-    "managed_schema": "managed_schema.json"
+    "scripts": [
+      "extension_api.js",
+      "debug_preferences.js",
+      "debug_log.js",
+      "offscreen.js",
+      "service_worker.js"
+    ]
   },
   "action": {
     "default_title": "Open Paging Server",
@@ -44,8 +53,14 @@
   },
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["content.js"],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "extension_api.js",
+        "content.js"
+      ],
       "run_at": "document_start"
     }
   ]

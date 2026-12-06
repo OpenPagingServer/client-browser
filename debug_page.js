@@ -13,7 +13,7 @@ async function refresh() {
     log.textContent = "";
     return;
   }
-  const { debugLog = [], debugDropped = 0 } = await chrome.storage.session.get(["debugLog", "debugDropped"]);
+  const { debugLog = [], debugDropped = 0 } = await extensionApi.storage.session.get(["debugLog", "debugDropped"]);
   status.textContent = debugDropped
     ? `${debugDropped} older entries were removed to limit session storage.`
     : "";
@@ -22,7 +22,7 @@ async function refresh() {
   log.textContent = debugLog.length ? redactDebugServer(debugLog.join("\n"), hosts) : "Waiting for activity…";
 }
 
-chrome.storage.onChanged.addListener((changes, area) => {
+extensionApi.storage.onChanged.addListener((changes, area) => {
   if (area === "managed" || (area === "local" && changes.debug) ||
       (area === "session" && (changes.debugLog || changes.lastManagedSettings))) refresh();
 });

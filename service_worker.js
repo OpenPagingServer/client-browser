@@ -1,4 +1,6 @@
-importScripts("debug_preferences.js", "debug_log.js");
+if (typeof importScripts === "function") {
+  importScripts("extension_api.js", "debug_preferences.js", "debug_log.js");
+}
 
 const DESKTOP_HEADER = "x-ops-desktop-client";
 const CLIENT_OS_HEADER = "X-OPS-Client-OS";
@@ -15,13 +17,13 @@ const MANAGED_SETTING_TYPES = {
 
 let initialization = null;
 let initializationPending = false;
-let managedSettingsTask = chrome.storage.session.get("lastManagedSettings")
+let managedSettingsTask = extensionApi.storage.session.get("lastManagedSettings")
   .then(({ lastManagedSettings = {} }) => lastManagedSettings);
-let provisioningStart = chrome.storage.session.get("provisioningDeadline")
+let provisioningStart = extensionApi.storage.session.get("provisioningDeadline")
   .then(async ({ provisioningDeadline }) => {
     if (provisioningDeadline) return provisioningDeadline;
     const deadline = Date.now() + PROVISIONING_TIMEOUT;
-    await chrome.storage.session.set({ provisioningDeadline: deadline });
+    await extensionApi.storage.session.set({ provisioningDeadline: deadline });
     return deadline;
   });
 
@@ -49,24 +51,27 @@ let droppedFrameCount = 0;
 let creatingOffscreen = null;
 const actionIconCache = new Map();
 
-chrome.runtime.onInstalled.addListener(async (details) => {
-  await chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 1 });
+extensionApi.runtime.onInstalled.addListener(async (details) => {
+  await extensionApi.alarms.create(RECONNECT_ALARM, { periodInMinutes: 1 });
   if (details.reason === "update") {
-    const { token } = await chrome.storage.local.get(["token"]);
-    if (token) await chrome.storage.local.set({ connectionWelcomeShown: true });
+    const { token } = await extensionApi.storage.local.get(["token"]);
+    if (token) await extensionApi.storage.local.set({ connectionWelcomeShown: true });
   }
   await updateAction("idle");
   await initializeRuntime();
 });
 
-chrome.runtime.onStartup.addListener(initializeRuntime);
-chrome.alarms.onAlarm.addListener((alarm) => {
+extensionApi.runtime.onStartup.addListener(async () => {
+  await extensionApi.alarms.create(RECONNECT_ALARM, { periodInMinutes: 1 });
+  await initializeRuntime();
+});
+extensionApi.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === RECONNECT_ALARM) {
     initializeRuntime();
   }
 });
 
-chrome.storage.onChanged.addListener((changes, areaName) => {
+extensionApi.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === "managed") {
     managedSettingsTask = managedSettingsTask.then(async (cached) => {
       const settings = { ...cached };
@@ -76,7 +81,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
         if (value === undefined) delete settings[key];
         else settings[key] = value;
       }
-      await chrome.storage.session.set({ lastManagedSettings: settings });
+      await extensionApi.storage.session.set({ lastManagedSettings: settings });
       return settings;
     });
     authEpoch += 1;
@@ -85,7 +90,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+extensionApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     if (message?.type && !["GET_STATE", "OFFSCREEN_READY"].includes(message.type) && !message.target) {
       debugEvent("Extension message", { type: message.type });
@@ -132,37 +137,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (typeof (await getManagedSettings()).debug === "boolean") {
           sendResponse({ ok: false, managed: true });
         } else {
-          await chrome.storage.local.set({ debug: message.value === true, provisioningComplete: true });
+          await extensionApi.storage.local.set({ debug: message.value === true, provisioningComplete: true });
           sendResponse({ ok: true });
         }
         break;
       case "SET_FULLSCREEN_EMERGENCY":
         if ((await getManagedSettings()).fullScreenEmergency !== undefined) sendResponse({ ok: false, managed: true });
         else {
-          await chrome.storage.local.set({ fullScreenEmergency: Boolean(message.value), provisioningComplete: true });
+          await extensionApi.storage.local.set({ fullScreenEmergency: Boolean(message.value), provisioningComplete: true });
           sendResponse({ ok: true });
         }
         break;
       case "SET_CHROMEOS_ONLY":
-        if ((await getEffectivePreferences()).managed.chromeOSOnly) sendResponse({ ok: false, managed: true });
+        if (isFirefox) sendResponse({ ok: false, error: "ChromeOS only is unavailable in Firefox." });
+        else if ((await getEffectivePreferences()).managed.chromeOSOnly) sendResponse({ ok: false, managed: true });
         else {
-          await chrome.storage.local.set({ chromeOSOnly: Boolean(message.value), provisioningComplete: true });
+          await extensionApi.storage.local.set({ chromeOSOnly: Boolean(message.value), provisioningComplete: true });
           await initializeRuntime();
           sendResponse({ ok: true });
         }
         break;
       case "GET_EMERGENCY": {
-        const result = await chrome.storage.session.get(`emergency:${message.id}`);
+        const result = await extensionApi.storage.session.get(`emergency:${message.id}`);
         sendResponse(result[`emergency:${message.id}`] || null);
         break;
       }
       case "CLOSE_EMERGENCY":
-        if (message.id) await chrome.storage.session.remove(`emergency:${message.id}`);
-        if (sender.tab?.windowId != null) await chrome.windows.remove(sender.tab.windowId);
+        if (message.id) await extensionApi.storage.session.remove(`emergency:${message.id}`);
+        if (sender.tab?.windowId != null) await extensionApi.windows.remove(sender.tab.windowId);
         sendResponse({ ok: true });
         break;
       case "PLAYBACK_ENDED":
-        if (sender.url === chrome.runtime.getURL(OFFSCREEN_URL)) await finishReceiving(message.broadcastId);
+        if (sender.url === extensionApi.runtime.getURL(OFFSCREEN_URL)) await finishReceiving(message.broadcastId);
         sendResponse({ ok: true });
         break;
       case "OFFSCREEN_READY":
@@ -176,8 +182,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-chrome.notifications.onClicked.addListener(async (notificationId) => {
-  await chrome.notifications.clear(notificationId);
+extensionApi.notifications.onClicked.addListener(async (notificationId) => {
+  await extensionApi.notifications.clear(notificationId);
   if ((await getEffectivePreferences()).hideServerAddress) return;
   if (notificationId === LOGIN_NOTIFICATION) {
     await openManagedLogin();
@@ -202,14 +208,14 @@ function initializeRuntime() {
 }
 
 async function isProvisioning(preferences) {
-  const local = await chrome.storage.local.get([
+  const local = await extensionApi.storage.local.get([
     "provisioningComplete", "origin", "serverInput", "chromeOSOnly", "fullScreenEmergency"
   ]);
   if (local.provisioningComplete) return false;
-  const configured = local.origin || local.serverInput || typeof local.chromeOSOnly === "boolean" ||
+  const configured = local.origin || local.serverInput || (!isFirefox && typeof local.chromeOSOnly === "boolean") ||
     local.fullScreenEmergency === false;
   if (!configured && !preferences.hasManagedSettings && Date.now() < await provisioningStart) return true;
-  await chrome.storage.local.set({ provisioningComplete: true });
+  await extensionApi.storage.local.set({ provisioningComplete: true });
   return false;
 }
 
@@ -233,7 +239,7 @@ async function initializeReceiver() {
     return;
   }
   if (preferences.serverAddress) {
-    const current = await chrome.storage.local.get(["serverInput", "origin"]);
+    const current = await extensionApi.storage.local.get(["serverInput", "origin"]);
     if (!managedServerMatches(preferences, current)) {
       await closeSocket();
       try {
@@ -245,11 +251,11 @@ async function initializeReceiver() {
       return;
     }
   }
-  const state = await chrome.storage.local.get(["origin", "token", "chromeOSExpiresAt"]);
+  const state = await extensionApi.storage.local.get(["origin", "token", "chromeOSExpiresAt"]);
   if (state.chromeOSExpiresAt && (!managedChromeOSOrigin(preferences, state.origin) ||
       Date.now() >= state.chromeOSExpiresAt * 1000)) {
     await closeSocket();
-    await chrome.storage.local.remove(["token", "refreshToken", "chromeOSExpiresAt", "userId", "role"]);
+    await extensionApi.storage.local.remove(["token", "refreshToken", "chromeOSExpiresAt", "userId", "role"]);
   }
   await tryChromeOSLogin(preferences);
   await connectFromStorage();
@@ -257,14 +263,14 @@ async function initializeReceiver() {
 
 async function updateManagedLoginNotification() {
   const preferences = await getEffectivePreferences();
-  const state = await chrome.storage.local.get(["origin", "serverInput", "productName", "token"]);
+  const state = await extensionApi.storage.local.get(["origin", "serverInput", "productName", "token"]);
   const serverReady = managedServerMatches(preferences, state);
   if (!preferences.serverAddress || preferences.hideLoggedOffBanner || (serverReady && state.token)) {
-    await chrome.notifications.clear(LOGIN_NOTIFICATION);
+    await extensionApi.notifications.clear(LOGIN_NOTIFICATION);
     return;
   }
 
-  const { loginNotificationServer } = await chrome.storage.session.get("loginNotificationServer");
+  const { loginNotificationServer } = await extensionApi.storage.session.get("loginNotificationServer");
   const notificationKey = JSON.stringify([preferences.serverAddress, preferences.hideServerAddress]);
   if (loginNotificationServer === notificationKey) return;
   const product = serverReady && state.productName || "Open Paging Server";
@@ -275,19 +281,19 @@ async function updateManagedLoginNotification() {
       : `Click here to login to ${product}. You must login to receive pages and emergency messages from your organization. You'll only need to do this once on this computer.`,
     { id: LOGIN_NOTIFICATION }
   );
-  await chrome.storage.session.set({ loginNotificationServer: notificationKey });
+  await extensionApi.storage.session.set({ loginNotificationServer: notificationKey });
 }
 
 async function openManagedLogin() {
   const preferences = await getEffectivePreferences();
   if (!preferences.serverAddress || preferences.hideLoggedOffBanner || preferences.hideServerAddress) return;
-  const state = await chrome.storage.local.get(["origin", "serverInput"]);
+  const state = await extensionApi.storage.local.get(["origin", "serverInput"]);
   const address = preferences.serverAddress;
   const url = managedServerMatches(preferences, state)
     ? new URL(state.origin)
     : new URL(address.includes("://") ? address : `https://${address}`);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
-  await chrome.tabs.create({ url: `${url.origin}/?desktop_client=1`, active: true });
+  await extensionApi.tabs.create({ url: `${url.origin}/?desktop_client=1`, active: true });
 }
 
 function managedServerMatches(preferences, state) {
@@ -309,14 +315,14 @@ async function tryChromeOSLogin(preferences) {
   if (chromeOSAttempt) return chromeOSAttempt;
   const epoch = authEpoch;
   chromeOSAttempt = (async () => {
-    const state = await chrome.storage.local.get(["origin", "token", "role", "chromeOSExpiresAt"]);
+    const state = await extensionApi.storage.local.get(["origin", "token", "role", "chromeOSExpiresAt"]);
     if (!preferences.isChromeOS || !preferences.serverAddress || state.chromeOSExpiresAt ||
         Date.now() < chromeOSRetryAfter) return false;
     if (!managedChromeOSOrigin(preferences, state.origin)) {
       debugEvent("Auto-login requires the managed HTTPS address to match the connected server.");
       return false;
     }
-    if (!chrome.enterprise?.platformKeys?.challengeKey) {
+    if (!extensionApi.enterprise?.platformKeys?.challengeKey) {
       debugEvent("Chrome Verified Access is unavailable on this Chromebook.");
       return false;
     }
@@ -331,7 +337,7 @@ async function tryChromeOSLogin(preferences) {
     }
     chromeOSRetryAfter = Date.now() + 5 * 60 * 1000;
     debugEvent("Checking the Chromebook profile…");
-    const { email } = await chrome.identity.getProfileUserInfo({ accountStatus: "ANY" });
+    const { email } = await extensionApi.identity.getProfileUserInfo({ accountStatus: "ANY" });
     if (epoch !== authEpoch) return false;
     if (!email) {
       debugEvent("Chrome did not provide a signed-in profile email.");
@@ -340,7 +346,7 @@ async function tryChromeOSLogin(preferences) {
     debugEvent("Requesting a verification challenge from OPS…");
     const challenge = await fetchJson(endpoint, { ...options, body: JSON.stringify({ email }) });
     debugEvent("Checking Chrome’s enterprise challenge permission…");
-    const signed = await chrome.enterprise.platformKeys.challengeKey({
+    const signed = await extensionApi.enterprise.platformKeys.challengeKey({
       challenge: Uint8Array.from(atob(challenge.challenge), byte => byte.charCodeAt(0)).buffer,
       scope: "USER"
     });
@@ -399,7 +405,7 @@ async function configureServer(input, options = {}) {
       if (current.serverAddress && current.serverAddress !== raw) throw new Error("The managed server address changed.");
       authEpoch += 1;
       await closeSocket();
-      await chrome.storage.local.set({
+      await extensionApi.storage.local.set({
         serverInput: raw,
         provisioningComplete: true,
         origin,
@@ -419,12 +425,12 @@ async function configureServer(input, options = {}) {
         try {
           const guest = await fetchJson(`${origin}/desktop/session/guest`, { method: "POST" });
           await saveSession(guest);
-          if (options.openLogin !== false) await chrome.tabs.create({ url: `${origin}/?desktop_client=1`, active: true });
+          if (options.openLogin !== false) await extensionApi.tabs.create({ url: `${origin}/?desktop_client=1`, active: true });
           return { ok: true, origin, info, guest: true };
         } catch (_) {
         }
       }
-      if (options.openLogin !== false) await chrome.tabs.create({ url: `${origin}/?desktop_client=1`, active: true });
+      if (options.openLogin !== false) await extensionApi.tabs.create({ url: `${origin}/?desktop_client=1`, active: true });
       return { ok: true, origin, info, guest: false };
     } catch (error) {
       lastError = error;
@@ -445,19 +451,19 @@ function validateServerInfo(info) {
 async function acceptWebSession(session, sender) {
   const preferences = await getEffectivePreferences();
   if (preferences.extensionDisabled) return { ok: false, disabled: true };
-  const state = await chrome.storage.local.get(["origin", "serverInput"]);
+  const state = await extensionApi.storage.local.get(["origin", "serverInput"]);
   if (!managedServerMatches(preferences, state) || !sender.tab?.url || new URL(sender.tab.url).origin !== state.origin) {
     return { ok: false };
   }
   if (!session?.token) return { ok: false };
-  if (session.reauth_required && (await chrome.storage.local.get("chromeOSExpiresAt")).chromeOSExpiresAt) return { ok: true };
+  if (session.reauth_required && (await extensionApi.storage.local.get("chromeOSExpiresAt")).chromeOSExpiresAt) return { ok: true };
   authEpoch += 1;
   await saveSession(session);
   return { ok: true };
 }
 
 async function acceptWebLogout(sender) {
-  const state = await chrome.storage.local.get(["origin", "token", "role", "chromeOSExpiresAt"]);
+  const state = await extensionApi.storage.local.get(["origin", "token", "role", "chromeOSExpiresAt"]);
   if (!state.token || state.role === "guest" || state.chromeOSExpiresAt) return { ok: true };
   if (!state.origin || !sender.tab?.url || new URL(sender.tab.url).origin !== state.origin) return { ok: false };
   authEpoch += 1;
@@ -466,7 +472,7 @@ async function acceptWebLogout(sender) {
   disconnectTimer = null;
   await closeSocket();
   await sendOffscreen({ type: "STOP_AUDIO" });
-  await chrome.storage.local.remove(["token", "refreshToken", "chromeOSExpiresAt", "role", "userId"]);
+  await extensionApi.storage.local.remove(["token", "refreshToken", "chromeOSExpiresAt", "role", "userId"]);
   socketToken = "";
   offlineNotified = false;
   await updateAction("loggedout");
@@ -474,24 +480,24 @@ async function acceptWebLogout(sender) {
 }
 
 async function enablePageBridge(sender) {
-  const state = await chrome.storage.local.get(["origin"]);
+  const state = await extensionApi.storage.local.get(["origin"]);
   if (!state.origin || !sender.tab?.id || !sender.tab.url || new URL(sender.tab.url).origin !== state.origin) return { ok: false };
-  await chrome.scripting.executeScript({ target: { tabId: sender.tab.id }, world: "MAIN", files: ["page_bridge.js"] });
+  await extensionApi.scripting.executeScript({ target: { tabId: sender.tab.id }, world: "MAIN", files: ["page_bridge.js"] });
   return { ok: true };
 }
 
 async function openExtensionPopup() {
-  if (chrome.action.openPopup) {
+  if (extensionApi.action.openPopup) {
     try {
-      await chrome.action.openPopup();
+      await extensionApi.action.openPopup();
       return;
     } catch (_) {}
   }
-  await chrome.windows.create({ url: chrome.runtime.getURL("popup.html?window=1"), type: "popup", width: 380, height: 560, focused: true });
+  await extensionApi.windows.create({ url: extensionApi.runtime.getURL("popup.html?window=1"), type: "popup", width: 380, height: 560, focused: true });
 }
 
 async function saveSession(session) {
-  const old = await chrome.storage.local.get(["token", "refreshToken", "userId", "role"]);
+  const old = await extensionApi.storage.local.get(["token", "refreshToken", "userId", "role"]);
   const user = session.user || {};
   const identityChanged = old.userId !== user.id || old.role !== String(user.role || "");
   const newToken = String(session.token || "");
@@ -502,14 +508,14 @@ async function saveSession(session) {
     (oldIdentity[0] && newIdentity[0] && oldIdentity.join("\u0000") === newIdentity.join("\u0000")) ||
     (!oldIdentity[0] && !newIdentity[0] && !identityChanged)
   );
-  await chrome.storage.local.set({
+  await extensionApi.storage.local.set({
     token: newToken,
     refreshToken: session.chromeos_auto_login ? "" : String(session.refresh_token || old.refreshToken || ""),
     chromeOSExpiresAt: session.chromeos_auto_login ? session.expires_at : 0,
     role: String(user.role || ""),
     userId: user.id ?? null
   });
-  if (newToken) await chrome.notifications.clear(LOGIN_NOTIFICATION);
+  if (newToken) await extensionApi.notifications.clear(LOGIN_NOTIFICATION);
   if (identityChanged) seenBroadcasts = new Set();
   if (tokenChanged && !sameLiveIdentity) await closeSocket();
   if (sameLiveIdentity && socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
@@ -519,7 +525,7 @@ async function saveSession(session) {
 async function connectFromStorage() {
   const preferences = await getEffectivePreferences();
   if (preferences.extensionDisabled) return;
-  const state = await chrome.storage.local.get(["origin", "serverInput", "token", "productName", "role"]);
+  const state = await extensionApi.storage.local.get(["origin", "serverInput", "token", "productName", "role"]);
   if (!managedServerMatches(preferences, state)) return;
   if (!state.token) {
     await updateAction("loggedout");
@@ -546,15 +552,17 @@ async function connectFromStorage() {
       offlineNotified = false;
       await showReadyNotification(state, true);
     } else {
-      const { connectionWelcomeShown = false } = await chrome.storage.local.get(["connectionWelcomeShown"]);
+      const { connectionWelcomeShown = false } = await extensionApi.storage.local.get(["connectionWelcomeShown"]);
       if (!connectionWelcomeShown) {
-        await chrome.storage.local.set({ connectionWelcomeShown: true });
+        await extensionApi.storage.local.set({ connectionWelcomeShown: true });
         await showReadyNotification(state, false);
       }
     }
     clearInterval(pingTimer);
     pingTimer = setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ping" }));
+      if (ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({ type: "ping" }));
+      if (isFirefox) extensionApi.runtime.getPlatformInfo().catch(() => {});
     }, 20000);
   };
   ws.onmessage = (event) => handleSocketMessage(event.data);
@@ -593,7 +601,7 @@ async function showReadyNotification(state, reconnecting) {
 
 async function tryRefreshSession() {
   const epoch = authEpoch;
-  const state = await chrome.storage.local.get(["origin", "serverInput", "refreshToken"]);
+  const state = await extensionApi.storage.local.get(["origin", "serverInput", "refreshToken"]);
   if (!state.refreshToken || !managedServerMatches(await getEffectivePreferences(), state)) return false;
   try {
     const session = await fetchJson(`${state.origin}/desktop/session/refresh`, {
@@ -622,7 +630,7 @@ function scheduleOfflineNotification() {
     disconnectTimer = null;
     if (connected || offlineNotified) return;
     offlineNotified = true;
-    const state = await chrome.storage.local.get(["origin", "serverInput", "productName"]);
+    const state = await extensionApi.storage.local.get(["origin", "serverInput", "productName"]);
     const preferences = await getEffectivePreferences();
     const productName = managedServerMatches(preferences, state) && state.productName || "Open Paging Server";
     await showNotification(`Unable to connect to ${productName}`, "You won't be able to receive pages and emergency notifications. We'll retry the connection in the background.");
@@ -685,7 +693,7 @@ async function handleBroadcast(message) {
     } else {
       try {
         await ensureOffscreen();
-        const state = await chrome.storage.local.get(["origin", "token"]);
+        const state = await extensionApi.storage.local.get(["origin", "token"]);
         await sendOffscreen({ type: "PLAY_RECORDING", origin: state.origin, token: state.token, broadcastId: id });
       } catch (_) {
         await finishReceiving(id);
@@ -693,7 +701,7 @@ async function handleBroadcast(message) {
     }
   }
   await receiving;
-  if (message.product_name) await chrome.storage.local.set({ productName: String(message.product_name) });
+  if (message.product_name) await extensionApi.storage.local.set({ productName: String(message.product_name) });
   if (!shortText && !longText) return;
   if (priority === "emergency") {
     await showEmergency(message);
@@ -716,9 +724,9 @@ async function showEmergency(message) {
   const fullScreenEmergency = preferences.fullScreenEmergency;
   let iconDataUrl = "";
   try { iconDataUrl = await fetchBroadcastIcon(String(message.broadcast_id || "")); } catch (_) {}
-  await chrome.storage.session.set({ [`emergency:${id}`]: { ...message, iconDataUrl, fullScreenEmergency } });
+  await extensionApi.storage.session.set({ [`emergency:${id}`]: { ...message, iconDataUrl, fullScreenEmergency } });
   const windowOptions = {
-    url: chrome.runtime.getURL(`emergency.html?id=${encodeURIComponent(id)}`),
+    url: extensionApi.runtime.getURL(`emergency.html?id=${encodeURIComponent(id)}`),
     type: "popup",
     focused: true
   };
@@ -727,15 +735,15 @@ async function showEmergency(message) {
     windowOptions.width = 900;
     windowOptions.height = 650;
   }
-  const emergencyWindow = await chrome.windows.create(windowOptions);
+  const emergencyWindow = await extensionApi.windows.create(windowOptions);
   if (fullScreenEmergency && emergencyWindow?.id != null) {
-    await chrome.windows.update(emergencyWindow.id, { state: "fullscreen", focused: true });
+    await extensionApi.windows.update(emergencyWindow.id, { state: "fullscreen", focused: true });
   }
 }
 
 async function fetchBroadcastIcon(broadcastId) {
   if (!broadcastId) return "icons/icon128.png";
-  const state = await chrome.storage.local.get(["origin", "token"]);
+  const state = await extensionApi.storage.local.get(["origin", "token"]);
   const response = await debugFetch(`${state.origin}/desktop/broadcasts/${encodeURIComponent(broadcastId)}/icon`, {
     headers: { ...clientHeaders(), Authorization: `Bearer ${state.token}` }
   });
@@ -748,32 +756,35 @@ async function fetchBroadcastIcon(broadcastId) {
 
 async function showNotification(title, message, options = {}) {
   const id = options.id || `ops-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  await chrome.notifications.create(id, {
+  await extensionApi.notifications.create(id, {
     type: "basic",
     title: String(title || "Open Paging Server"),
     message: String(message || ""),
     iconUrl: options.iconUrl || "icons/icon128.png",
-    requireInteraction: Boolean(options.requireInteraction),
-    silent: Boolean(options.silent)
+    ...(!isFirefox && {
+      requireInteraction: Boolean(options.requireInteraction),
+      silent: Boolean(options.silent)
+    })
   });
 }
 
 async function openServerPath(path) {
-  const state = await chrome.storage.local.get(["origin", "serverInput"]);
+  const state = await extensionApi.storage.local.get(["origin", "serverInput"]);
   const preferences = await getEffectivePreferences();
   if (!preferences.hideServerAddress && !preferences.extensionDisabled && managedServerMatches(preferences, state)) {
     const { origin } = state;
     const separator = path.includes("?") ? "&" : "?";
-    await chrome.tabs.create({ url: `${origin}${path}${separator}desktop_client=1`, active: true });
+    await extensionApi.tabs.create({ url: `${origin}${path}${separator}desktop_client=1`, active: true });
   }
 }
 
 async function ensureOffscreen() {
-  const offscreenUrl = chrome.runtime.getURL(OFFSCREEN_URL);
-  const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"], documentUrls: [offscreenUrl] });
+  if (isFirefox) return;
+  const offscreenUrl = extensionApi.runtime.getURL(OFFSCREEN_URL);
+  const contexts = await extensionApi.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"], documentUrls: [offscreenUrl] });
   if (contexts.length) return;
   if (!creatingOffscreen) {
-    creatingOffscreen = chrome.offscreen.createDocument({
+    creatingOffscreen = extensionApi.offscreen.createDocument({
       url: OFFSCREEN_URL,
       reasons: ["AUDIO_PLAYBACK"],
       justification: "Play live and recorded emergency broadcast audio."
@@ -786,7 +797,10 @@ async function sendOffscreen(message) {
   if (message.type !== "AUDIO_FRAMES") debugEvent("Audio command", {
     type: message.type, broadcastId: message.broadcastId, codec: message.codec, sampleRate: message.sampleRate
   });
-  try { await chrome.runtime.sendMessage({ ...message, target: "offscreen" }); } catch (_) {}
+  try {
+    if (isFirefox) handleAudioCommand(message);
+    else await extensionApi.runtime.sendMessage({ ...message, target: "offscreen" });
+  } catch (_) {}
 }
 
 async function flushAudioFrames() {
@@ -820,7 +834,7 @@ async function disconnectAndClear() {
   authEpoch += 1;
   await closeSocket();
   await sendOffscreen({ type: "STOP_AUDIO" });
-  await chrome.storage.local.remove(["origin", "serverInput", "serverInfo", "productName", "guestAvailable", "token", "refreshToken", "role", "userId", "chromeOSExpiresAt", "connectionWelcomeShown"]);
+  await extensionApi.storage.local.remove(["origin", "serverInput", "serverInfo", "productName", "guestAvailable", "token", "refreshToken", "role", "userId", "chromeOSExpiresAt", "connectionWelcomeShown"]);
   seenBroadcasts.clear();
   offlineNotified = false;
   await updateAction("idle");
@@ -845,21 +859,21 @@ async function updateAction(state) {
   const colors = { connected: "#2E7D32", standby: "#2E7D32", failed: "#C62828", receiving: "#1565C0", loggedout: "#757575" };
   const titles = { connected: "Connected", standby: "Standby", failed: "Connection failed", receiving: "Incoming broadcast", loggedout: "Logged out" };
   const active = Boolean(colors[state]);
-  await chrome.action.setBadgeText({ text: "" });
+  await extensionApi.action.setBadgeText({ text: "" });
   await setActionStatusIcon(active ? colors[state] : "");
-  await chrome.action.setTitle({ title: active ? `Open Paging Server — ${titles[state]}` : "Open Paging Server" });
-  await chrome.storage.session.set({ runtimeStatus: state });
+  await extensionApi.action.setTitle({ title: active ? `Open Paging Server — ${titles[state]}` : "Open Paging Server" });
+  await extensionApi.storage.session.set({ runtimeStatus: state });
 }
 
 async function setActionStatusIcon(color) {
   const key = color || "idle";
   if (actionIconCache.has(key)) {
-    await chrome.action.setIcon({ imageData: actionIconCache.get(key) });
+    await extensionApi.action.setIcon({ imageData: actionIconCache.get(key) });
     return;
   }
   const imageData = {};
   for (const size of [16, 32]) {
-    const response = await debugFetch(chrome.runtime.getURL(`icons/icon${size}.png`));
+    const response = await debugFetch(extensionApi.runtime.getURL(`icons/icon${size}.png`));
     const bitmap = await createImageBitmap(await response.blob());
     const canvas = new OffscreenCanvas(size, size);
     const context = canvas.getContext("2d");
@@ -876,12 +890,12 @@ async function setActionStatusIcon(color) {
     bitmap.close();
   }
   actionIconCache.set(key, imageData);
-  await chrome.action.setIcon({ imageData });
+  await extensionApi.action.setIcon({ imageData });
 }
 
 async function getPublicState() {
-  const state = await chrome.storage.local.get(["origin", "serverInput", "productName", "role", "userId", "token", "chromeOSExpiresAt", "fullScreenEmergency"]);
-  const session = await chrome.storage.session.get(["runtimeStatus"]);
+  const state = await extensionApi.storage.local.get(["origin", "serverInput", "productName", "role", "userId", "token", "chromeOSExpiresAt", "fullScreenEmergency"]);
+  const session = await extensionApi.storage.session.get(["runtimeStatus"]);
   const preferences = await getEffectivePreferences();
   const serverReady = managedServerMatches(preferences, state);
   const debug = await readDebugPreferences();
@@ -915,14 +929,14 @@ function managedSettingValue(key, raw) {
 function getManagedSettings() {
   managedSettingsTask = managedSettingsTask.then(async (cached) => {
     try {
-      const policy = await chrome.storage.managed.get(Object.keys(MANAGED_SETTING_TYPES));
+      const policy = await extensionApi.storage.managed.get(Object.keys(MANAGED_SETTING_TYPES));
       const settings = { ...cached };
       for (const key of Object.keys(MANAGED_SETTING_TYPES)) {
         const value = managedSettingValue(key, policy[key]);
         if (value !== undefined) settings[key] = value;
       }
       if (JSON.stringify(settings) !== JSON.stringify(cached)) {
-        await chrome.storage.session.set({ lastManagedSettings: settings });
+        await extensionApi.storage.session.set({ lastManagedSettings: settings });
       }
       return settings;
     } catch (_) {
@@ -934,25 +948,25 @@ function getManagedSettings() {
 
 async function getEffectivePreferences() {
   const [local, managed, platform] = await Promise.all([
-    chrome.storage.local.get(["fullScreenEmergency", "chromeOSOnly"]),
+    extensionApi.storage.local.get(["fullScreenEmergency", "chromeOSOnly"]),
     getManagedSettings(),
-    chrome.runtime.getPlatformInfo()
+    extensionApi.runtime.getPlatformInfo()
   ]);
   const serverAddress = String(managed.serverAddress || "").trim().replace(/\/+$/, "");
   const fullScreenEmergency = typeof managed.fullScreenEmergency === "boolean"
     ? managed.fullScreenEmergency
     : local.fullScreenEmergency !== false;
   const hideServerAddress = managed.hideServerAddress === true;
-  const chromeOSOnly = hideServerAddress || (managed.chromeOSOnly ?? (local.chromeOSOnly === true));
-  const isChromeOS = platform.os === "cros";
+  const chromeOSOnly = !isFirefox && (hideServerAddress || (managed.chromeOSOnly ?? (local.chromeOSOnly === true)));
+  const isChromeOS = !isFirefox && platform.os === "cros";
   return {
     serverAddress,
-    hasManagedSettings: Object.keys(managed).length > 0,
+    hasManagedSettings: Object.keys(managed).some(key => !isFirefox || key !== "chromeOSOnly"),
     hideLoggedOffBanner: managed.hideLoggedOffBanner === true,
     hideGuestLoginPrompt: hideServerAddress || managed.hideGuestLoginPrompt === true,
     hideDashboardButton: hideServerAddress || managed.hideDashboardButton === true,
     hideServerAddress,
-    chromeOSRequiredByPolicy: hideServerAddress && managed.chromeOSOnly !== true,
+    chromeOSRequiredByPolicy: !isFirefox && hideServerAddress && managed.chromeOSOnly !== true,
     fullScreenEmergency,
     chromeOSOnly,
     isChromeOS,
@@ -960,7 +974,7 @@ async function getEffectivePreferences() {
     managed: {
       serverAddress: Boolean(serverAddress),
       fullScreenEmergency: Object.prototype.hasOwnProperty.call(managed, "fullScreenEmergency"),
-      chromeOSOnly: hideServerAddress || typeof managed.chromeOSOnly === "boolean"
+      chromeOSOnly: !isFirefox && (hideServerAddress || typeof managed.chromeOSOnly === "boolean")
     }
   };
 }
@@ -999,5 +1013,5 @@ function friendlyError(error) {
   return error instanceof Error ? error.message : String(error || "Unknown error");
 }
 
-debugEvent("Service worker started", { version: chrome.runtime.getManifest().version });
+debugEvent("Service worker started", { version: extensionApi.runtime.getManifest().version });
 initializeRuntime();

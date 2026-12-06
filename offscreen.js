@@ -6,14 +6,13 @@ let liveSampleRate = 8000;
 let recordingAudio = null;
 let recordingRequest = null;
 
-chrome.runtime.onMessage.addListener((message) => {
-  if (message?.target !== "offscreen") return;
+function handleAudioCommand(message) {
   if (message.type === "AUDIO_START") startLive(message);
   if (message.type === "AUDIO_FRAMES") playFrameBatch(message.frames || []);
   if (message.type === "AUDIO_END") endLive(message.broadcastId);
   if (message.type === "PLAY_RECORDING") playRecording(message);
   if (message.type === "STOP_AUDIO") stopAll();
-});
+}
 
 function audioContext() {
   if (!context || context.state === "closed") context = new AudioContext();
@@ -70,7 +69,8 @@ function decodeMuLaw(value) {
 }
 
 function playbackEnded(broadcastId) {
-  chrome.runtime.sendMessage({ type: "PLAYBACK_ENDED", broadcastId }).catch(() => {});
+  if (isFirefox) finishReceiving(broadcastId).catch(() => {});
+  else extensionApi.runtime.sendMessage({ type: "PLAYBACK_ENDED", broadcastId }).catch(() => {});
 }
 
 function endLive(id) {
@@ -135,4 +135,9 @@ function stopAll() {
   }
 }
 
-chrome.runtime.sendMessage({ type: "OFFSCREEN_READY" });
+if (!isFirefox) {
+  extensionApi.runtime.onMessage.addListener(message => {
+    if (message?.target === "offscreen") handleAudioCommand(message);
+  });
+  extensionApi.runtime.sendMessage({ type: "OFFSCREEN_READY" }).catch(() => {});
+}

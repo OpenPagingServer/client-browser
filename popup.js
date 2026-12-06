@@ -40,7 +40,7 @@ function renderDebugSetting() {
 }
 
 async function refresh() {
-  const state = await chrome.runtime.sendMessage({ type: "GET_STATE" });
+  const state = await extensionApi.runtime.sendMessage({ type: "GET_STATE" });
   debugSettings = state.debug || { enabled: false, managed: true };
   if (debugSettings.managed) debugRevealed = false;
   renderDebugSetting();
@@ -75,10 +75,11 @@ async function refresh() {
   signin.hidden = state.hideServerAddress || !state.origin || (signedIn && !state.chromeOSExpiresAt);
   dashboard.hidden = state.hideDashboardButton || !signedIn || Boolean(state.chromeOSExpiresAt);
   fullscreenEmergency.checked = state.fullScreenEmergency !== false;
+  chromeOSSetting.hidden = isFirefox;
   chromeOSOnly.checked = state.chromeOSOnly === true;
   const managed = state.managed || {};
   fullscreenEmergency.disabled = Boolean(managed.fullScreenEmergency);
-  chromeOSOnly.disabled = Boolean(managed.chromeOSOnly);
+  chromeOSOnly.disabled = isFirefox || Boolean(managed.chromeOSOnly);
   fullscreenSetting.classList.toggle("managed", Boolean(managed.fullScreenEmergency));
   chromeOSSetting.classList.toggle("managed", Boolean(managed.chromeOSOnly));
   fullscreenManaged.toggleAttribute("hidden", !managed.fullScreenEmergency);
@@ -102,7 +103,7 @@ connect.addEventListener("click", async () => {
   connect.disabled = true;
   connect.textContent = "Connecting…";
   try {
-    const result = await chrome.runtime.sendMessage({ type: "CONFIGURE_SERVER", value: server.value });
+    const result = await extensionApi.runtime.sendMessage({ type: "CONFIGURE_SERVER", value: server.value });
     if (!result?.ok) throw new Error(result?.error || "Connection failed");
     message.style.color = "#2e7d32";
     message.textContent = result.guest ? "Connected as a guest; sign in in the server tab to use your account." : "Sign in in the server tab that just opened.";
@@ -116,24 +117,24 @@ connect.addEventListener("click", async () => {
 });
 
 server.addEventListener("keydown", (event) => { if (event.key === "Enter") connect.click(); });
-dashboard.addEventListener("click", () => chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD" }));
-signin.addEventListener("click", () => chrome.runtime.sendMessage({ type: "OPEN_LOGIN" }));
+dashboard.addEventListener("click", () => extensionApi.runtime.sendMessage({ type: "OPEN_DASHBOARD" }));
+signin.addEventListener("click", () => extensionApi.runtime.sendMessage({ type: "OPEN_LOGIN" }));
 fullscreenEmergency.addEventListener("change", async () => {
   const value = fullscreenEmergency.checked;
-  const result = await chrome.runtime.sendMessage({ type: "SET_FULLSCREEN_EMERGENCY", value });
+  const result = await extensionApi.runtime.sendMessage({ type: "SET_FULLSCREEN_EMERGENCY", value });
   if (!result?.ok) fullscreenEmergency.checked = !value;
   await refresh();
 });
 chromeOSOnly.addEventListener("change", async () => {
   const value = chromeOSOnly.checked;
-  const result = await chrome.runtime.sendMessage({ type: "SET_CHROMEOS_ONLY", value });
+  const result = await extensionApi.runtime.sendMessage({ type: "SET_CHROMEOS_ONLY", value });
   if (!result?.ok) chromeOSOnly.checked = !value;
   await refresh();
 });
 const aboutView = document.getElementById("about-view");
 const debugLink = document.getElementById("debug-link");
 document.getElementById("about-title").textContent =
-  `Open Paging Server Browser Extension ${chrome.runtime.getManifest().version}`;
+  `Open Paging Server Browser Extension ${extensionApi.runtime.getManifest().version}`;
 
 document.addEventListener("keydown", event => {
   if (settingsView.hidden || debugSettings.managed || debugSettings.enabled ||
@@ -149,7 +150,7 @@ document.addEventListener("keydown", event => {
 }, { capture: true });
 debugToggle.addEventListener("change", async () => {
   debugRevealed = false;
-  await chrome.runtime.sendMessage({ type: "SET_DEBUG", value: debugToggle.checked });
+  await extensionApi.runtime.sendMessage({ type: "SET_DEBUG", value: debugToggle.checked });
   await refresh();
   if (debugSetting.hidden && !settingsView.hidden) settingsView.focus();
 });
@@ -169,7 +170,7 @@ settings.addEventListener("click", () => {
 });
 disconnect.addEventListener("click", async () => {
   if (!confirm("Disconnect from this server? You will stop receiving pages.")) return;
-  await chrome.runtime.sendMessage({ type: "DISCONNECT" });
+  await extensionApi.runtime.sendMessage({ type: "DISCONNECT" });
   setSettingsOpen(false);
   message.textContent = "";
   await refresh();
